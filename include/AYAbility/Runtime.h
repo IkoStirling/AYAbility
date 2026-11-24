@@ -99,6 +99,8 @@ private:
         Identity equipped;
         std::map<Id,GrantedSkill> skills;
     };
+    Result<Value> capacity(Id configuration, const ActorState& actor) const;
+    Result<void> publishSkills(Identity actor, ActorState updated);
     std::shared_ptr<const Catalog> _catalog;
     std::map<Identity,ActorState> _actors;
     std::map<Identity,EquipmentState> _equipment;

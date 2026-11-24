@@ -1,5 +1,6 @@
 #include <AYAbility/Runtime.h>
 #include <limits>
+#include <algorithm>
 #include <utility>
 
 namespace ayt::ability {
@@ -43,16 +44,38 @@ Result<void> validateFire(const ResolvedAction& resolved) {
 }
 } // namespace
 
+Result<Value> Runtime::capacity(Id configuration, const ActorState& actor) const {
+    const auto* config = _catalog->findEquipment(configuration);
+    if (!config) return fail<Value>(Error::Missing, "equipment configuration missing");
+    std::vector<SkillLevel> levels;
+    for (const auto& [id, grant] : actor.skills) levels.push_back({id, grant.level});
+    auto resolved = _catalog->resolve(config->action, configuration, levels);
+    if (!resolved) return std::unexpected(resolved.error());
+    if (auto valid = validateFire(*resolved); !valid) return std::unexpected(valid.error());
+    return resolved->value(fire::MagazineCapacity, Unit::Count);
+}
+
+Result<void> Runtime::publishSkills(Identity actor, ActorState updated) {
+    std::vector<std::pair<EquipmentState*, Value>> changes;
+    for (auto& [id, item] : _equipment) {
+        if (item.owner != actor) continue;
+        auto limit = capacity(item.configuration, updated);
+        if (!limit) return std::unexpected(limit.error());
+        changes.emplace_back(&item, std::min(item.ammunition, *limit));
+    }
+    _actors.insert_or_assign(actor, std::move(updated));
+    for (const auto& [item, ammunition] : changes) item->ammunition = ammunition;
+    return {};
+}
+
 Result<void> Runtime::addEquipment(Identity actor,Identity equipment,Id configuration) {
     if(_committing)return fail<void>(Error::Busy,"runtime commit in progress");
     if(!_catalog || !actor.valid() || !equipment.valid() || actor.domain!=equipment.domain ||
        _equipment.contains(equipment))return fail<void>(Error::Invalid,"invalid or duplicate equipment");
-    const auto* config=_catalog->findEquipment(configuration);
-    if(!config)return fail<void>(Error::Missing,"equipment configuration missing");
-    auto resolved=_catalog->resolve(config->action,configuration,{});
-    if(!resolved)return std::unexpected(resolved.error());
-    if(auto validated=validateFire(*resolved);!validated)return validated;
-    auto magazine=resolved->value(fire::MagazineCapacity,Unit::Count);
+    const auto owner = _actors.find(actor);
+    const ActorState empty;
+    auto magazine = capacity(configuration, owner == _actors.end() ? empty : owner->second);
+    if (!magazine) return std::unexpected(magazine.error());
     _equipment.emplace(equipment,EquipmentState{.owner=actor,.identity=equipment,
         .configuration=configuration,.ammunition=*magazine});
     _actors.try_emplace(actor);
@@ -101,7 +124,11 @@ Result<void> Runtime::transferEquipment(Identity from,Identity to,Identity equip
         return fail<void>(Error::Busy,"destination equipment slot occupied");
     // All rejection checks precede mutation. try_emplace is the sole possible
     // allocation and either succeeds or leaves the maps unchanged.
+    const ActorState empty;
+    auto limit = capacity(item->second.configuration, destination == _actors.end() ? empty : destination->second);
+    if (!limit) return std::unexpected(limit.error());
     auto [dest,inserted]=_actors.try_emplace(to);
+    item->second.ammunition = std::min(item->second.ammunition, *limit);
     (void)inserted;
     if(source->second.equipped==equipment)source->second.equipped={};
     item->second.owner=to;
@@ -113,10 +140,11 @@ Result<void> Runtime::grant(Identity actor,Id skillId,std::uint32_t level) {
     if(!actor.valid() || !_catalog)return fail<void>(Error::Invalid,"invalid actor or catalog");
     const auto* definition=_catalog->findSkill(skillId);
     if(!definition || !level || level>definition->maxLevel)return fail<void>(Error::Invalid,"invalid skill grant");
-    auto& actorState=_actors[actor];
+    const auto owner = _actors.find(actor);
+    auto actorState = owner == _actors.end() ? ActorState{} : owner->second;
     if(!actorState.skills.emplace(skillId,GrantedSkill{skillId,level,0}).second)
         return fail<void>(Error::Duplicate,"skill already granted");
-    return {};
+    return publishSkills(actor, std::move(actorState));
 }
 Result<void> Runtime::setLevel(Identity actor,Id skillId,std::uint32_t level) {
     if(_committing)return fail<void>(Error::Busy,"runtime commit in progress");
@@ -125,8 +153,9 @@ Result<void> Runtime::setLevel(Identity actor,Id skillId,std::uint32_t level) {
     if(owner==_actors.end() || !owner->second.skills.contains(skillId) || !definition)
         return fail<void>(Error::Missing,"skill grant missing");
     if(!level || level>definition->maxLevel)return fail<void>(Error::Invalid,"invalid skill level");
-    owner->second.skills.at(skillId).level=level;
-    return {};
+    auto updated = owner->second;
+    updated.skills.at(skillId).level = level;
+    return publishSkills(actor, std::move(updated));
 }
 Result<void> Runtime::beginReload(Identity actor,std::uint64_t tick) {
     if(_committing)return fail<void>(Error::Busy,"runtime commit in progress");
@@ -135,6 +164,7 @@ Result<void> Runtime::beginReload(Identity actor,std::uint64_t tick) {
     auto item=_equipment.find(owner->second.equipped);
     if(item==_equipment.end())return fail<void>(Error::Stale,"equipped item stale");
     auto& state=item->second;
+    if(tick<state.lastFireTick)return fail<void>(Error::Stale,"simulation tick moved backwards");
     if(state.reloading && tick<state.reloadUntil)return fail<void>(Error::Busy,"already reloading");
     std::vector<SkillLevel> levels;
     for(const auto& [id,granted]:owner->second.skills)levels.push_back({id,granted.level});

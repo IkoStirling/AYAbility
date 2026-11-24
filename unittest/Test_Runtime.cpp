@@ -5,6 +5,23 @@
 #include <stdexcept>
 
 TEST_SUITE(AbilityRuntimeTests)
+TEST_CASE(passive_capacity_change_preserves_checkpoint_and_reload_time) {
+    auto base = fixture::catalog();
+    auto skill = *base->findSkill(201);
+    skill.parameters = {fixture::replace(fire::MagazineCapacity, 2)};
+    auto cat = Catalog::compile({*base->findAction(10)}, {*base->findEquipment(101)}, {skill}).value();
+    Runtime runtime(cat);
+    CHECK(runtime.addEquipment(fixture::actor,fixture::pistol,101).has_value());
+    CHECK(runtime.equip(fixture::actor,fixture::pistol).has_value());
+    CHECK(runtime.grant(fixture::actor,201,1).has_value());
+    CHECK(runtime.equipment(fixture::pistol)->ammunition == 2);
+    Runtime restored(cat);
+    CHECK(restored.restoreCheckpoint(*runtime.checkpoint()).has_value());
+    CHECK(restored.fire({fixture::actor,100}).has_value());
+    CHECK(!restored.beginReload(fixture::actor,1));
+    CHECK(restored.beginReload(fixture::actor,100).has_value());
+}
+
 TEST_CASE(quiescent_state_swap_publishes_candidate_and_rejects_reentrant_swap) {
     auto live=fixture::runtime(), candidate=fixture::runtime();
     CHECK_TRUE(candidate.addEquipment(fixture::actor,fixture::pistol,101).has_value());
