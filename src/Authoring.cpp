@@ -2,6 +2,9 @@
 #include <nlohmann/json.hpp>
 #include <cmath>
 #include <set>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 namespace ayt::ability {
 using nlohmann::json;
@@ -39,6 +42,43 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RuntimeCheckpoint::Actor,identity,equipped,sk
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RuntimeCheckpoint,version,nextExecution,actors,equipment)
 
 namespace {
+// Check the original integer token and the destination range before the JSON
+// library can narrow a number. Optional fields still use their public defaults.
+template<class T, class Enable = void>
+struct CheckedJsonSerializer : nlohmann::adl_serializer<T> {};
+
+template<class T>
+struct CheckedJsonSerializer<T, std::enable_if_t<
+    (std::is_integral_v<T> && !std::is_same_v<T, bool>) || std::is_enum_v<T>>>
+    : nlohmann::adl_serializer<T> {
+    template<class Json>
+    static void from_json(const Json& value, T& output) {
+        if constexpr (std::is_enum_v<T>) {
+            std::underlying_type_t<T> raw{};
+            CheckedJsonSerializer<std::underlying_type_t<T>>::from_json(value, raw);
+            output = static_cast<T>(raw);
+        } else {
+            if (value.is_number_unsigned()) {
+                const auto raw = value.template get_ref<const typename Json::number_unsigned_t&>();
+                if (std::in_range<T>(raw)) {
+                    output = static_cast<T>(raw);
+                    return;
+                }
+            } else if (value.is_number_integer()) {
+                const auto raw = value.template get_ref<const typename Json::number_integer_t&>();
+                if (std::in_range<T>(raw)) {
+                    output = static_cast<T>(raw);
+                    return;
+                }
+            }
+            throw std::runtime_error("Ability JSON integer is missing or outside its type range");
+        }
+    }
+};
+
+using CheckedJson = nlohmann::basic_json<std::map, std::vector, std::string,
+    bool, std::int64_t, std::uint64_t, double, std::allocator, CheckedJsonSerializer>;
+
 template<class T> Result<T> invalid(std::string message) {
     return std::unexpected(Diagnostic{Error::Invalid,std::move(message),{}});
 }
@@ -57,8 +97,8 @@ Result<void> validateDelivery2DProfile(const Delivery2DProfile& profile) {
     for(auto value:profile.spawnOffset)if(!std::isfinite(value))return invalid<void>("non-finite 2D offset");
     if(profile.velocity[2]!=0 || profile.spawnOffset[2]!=0 ||
        !std::isfinite(profile.radius) || profile.radius<0 || !profile.layerMask ||
-       profile.obstacle>CollisionResponse2D::PassThrough ||
-       profile.target>CollisionResponse2D::PassThrough)
+       profile.obstacle<CollisionResponse2D::Stop || profile.obstacle>CollisionResponse2D::PassThrough ||
+       profile.target<CollisionResponse2D::Stop || profile.target>CollisionResponse2D::PassThrough)
         return invalid<void>("invalid 2D delivery profile");
     return {};
 }
@@ -67,8 +107,8 @@ Result<void> validateDelivery3DProfile(const Delivery3DProfile& profile) {
     for(float value:profile.spawnOffset)if(!std::isfinite(value))return invalid<void>("non-finite 3D offset");
     if(!std::isfinite(profile.radius) || profile.radius<0 || !profile.layerMask ||
        !std::isfinite(profile.penetrationBudget) || profile.penetrationBudget<0 ||
-       profile.obstacle>CollisionResponse3D::PassThrough ||
-       profile.target>CollisionResponse3D::PassThrough)
+       profile.obstacle<CollisionResponse3D::Stop || profile.obstacle>CollisionResponse3D::PassThrough ||
+       profile.target<CollisionResponse3D::Stop || profile.target>CollisionResponse3D::PassThrough)
         return invalid<void>("invalid 3D delivery profile");
     return {};
 }
@@ -152,7 +192,7 @@ Result<std::shared_ptr<const Catalog>> compileAuthoring(const AuthoringDocument&
 }
 Result<AuthoringDocument> loadAuthoring(std::string_view source) {
     try {
-        const auto value=json::parse(source.begin(),source.end());
+        const auto value=CheckedJson::parse(source.begin(),source.end());
         if(!value.is_object() || !value.contains("version"))
             return invalid<AuthoringDocument>("Ability authoring version missing");
         auto document=value.get<AuthoringDocument>();
@@ -175,7 +215,7 @@ Result<std::string> encodeRuntimeCheckpoint(const RuntimeCheckpoint& checkpoint)
 }
 Result<RuntimeCheckpoint> decodeRuntimeCheckpoint(std::string_view source) {
     try {
-        auto value=json::parse(source.begin(),source.end());
+        auto value=CheckedJson::parse(source.begin(),source.end());
         auto checkpoint=value.get<RuntimeCheckpoint>();
         if(checkpoint.version!=1 || !checkpoint.nextExecution)
             return invalid<RuntimeCheckpoint>("unsupported Ability checkpoint header");

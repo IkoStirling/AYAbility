@@ -35,6 +35,18 @@ Result<Value> multiply(Value a, Value b) {
     }
     return a*b;
 }
+Result<Value> multiplyBasisPoints(Value value, Value factor) {
+    if (factor < 0) return fail<Value>(Error::Invalid, "negative basis-point factor");
+    constexpr Value scale = 10000;
+    // Decompose the product so its quotients fit when the scaled result fits.
+    // With a nonnegative factor, all terms have the same sign and cannot cancel.
+    const auto whole = multiply(value / scale, factor);
+    if (!whole) return std::unexpected(whole.error());
+    const Value remainder = value % scale;
+    const Value fraction = remainder * (factor / scale)
+        + remainder * (factor % scale) / scale;
+    return add(*whole, fraction);
+}
 Result<void> validateTrack(const NumericTrack& track,std::uint32_t maxLevel) {
     if(!maxLevel || maxLevel>1024)return fail<void>(Error::Limit,"level limit");
     switch(track.mode) {
@@ -118,8 +130,7 @@ Result<void> applyPatches(std::vector<Parameter>& values,std::span<const Paramet
         case PatchOp::Replace: next=*operand;break;
         case PatchOp::Add: next=add(at->value,*operand);break;
         case PatchOp::MultiplyBasisPoints:
-            if(*operand<0)return fail<void>(Error::Invalid,"negative basis-point factor");
-            next=multiply(at->value,*operand).transform([](Value value){return value/10000;});break;
+            next=multiplyBasisPoints(at->value,*operand);break;
         }
         if(!next)return std::unexpected(next.error());
         at->value=*next;
@@ -200,7 +211,11 @@ Result<ResolvedAction> Catalog::resolve(Id actionId,Id equipmentConfig,
     if(!action)return fail<ResolvedAction>(Error::Missing,"action missing");
     ResolvedAction result{.action=actionId,.behaviorId=action->behaviorId,
         .equipmentConfig=equipmentConfig,.activeSkill=activeSkill,.parameters=action->defaults};
-    for(const auto& feature:action->features)result.features.push_back(feature.id);
+    std::vector<const Feature*> selectedFeatures;
+    for(const auto& feature:action->features) {
+        result.features.push_back(feature.id);
+        selectedFeatures.push_back(&feature);
+    }
     if(equipmentConfig) {
         const auto* config=findEquipment(equipmentConfig);
         if(!config || config->action!=actionId)return fail<ResolvedAction>(Error::Missing,"equipment configuration missing");
@@ -210,7 +225,6 @@ Result<ResolvedAction> Catalog::resolve(Id actionId,Id equipmentConfig,
     std::sort(ordered.begin(),ordered.end(),[](auto a,auto b){return a.skill<b.skill;});
     if(std::adjacent_find(ordered.begin(),ordered.end(),[](auto a,auto b){return a.skill==b.skill;})!=ordered.end())
         return fail<ResolvedAction>(Error::Duplicate,"skill listed twice");
-    std::vector<const Feature*> selectedFeatures;
     for(const auto& entry:ordered) {
         const auto* skill=findSkill(entry.skill);
         if(!skill || !entry.level || entry.level>skill->maxLevel)

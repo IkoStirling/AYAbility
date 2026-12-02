@@ -74,6 +74,7 @@ struct AuthoringDocument {
     /// Combat-owned definitions are supplied at composition time under these references.
     std::vector<Id> effectReferences;
 };
+/// Load exact integer tokens for integer and enum fields, within their type ranges.
 Result<AuthoringDocument> loadAuthoring(std::string_view json);
 Result<std::string> saveAuthoring(const AuthoringDocument& document);
 Result<std::shared_ptr<const Catalog>> compileAuthoring(const AuthoringDocument& document);

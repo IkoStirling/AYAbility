@@ -1,6 +1,7 @@
 #include <AYTest.h>
 #include "Fixtures.h"
 #include <array>
+#include <limits>
 
 TEST_SUITE(AbilityDefinitionTests)
 TEST_CASE(equipment_and_skill_layers_are_distinct) {
@@ -47,5 +48,38 @@ TEST_CASE(duplicate_skill_and_locked_feature_are_rejected) {
     const std::array passiveOnly{SkillLevel{201,2}};
     CHECK_TRUE(catalog->resolve(10,101,passiveOnly,202).error().code==Error::Missing);
     CHECK_TRUE(!catalog->resolve(10,101,passiveOnly).value().hasFeature(900));
+}
+TEST_CASE(exclusivity_includes_features_from_the_base_action) {
+    ActionDefinition action{.id=1,.behaviorId=1,.features={{10,0,6,1}}};
+    SkillDefinition skill{.id=2,.action=1,.features={{20,0,6,1}}};
+    const std::array levels{SkillLevel{2,1}};
+    const auto catalog=Catalog::compile({action},{},{skill}).value();
+    CHECK(catalog->resolve(1,0,{}).value().hasFeature(10));
+    const auto mixed=catalog->resolve(1,0,levels);
+    CHECK(!mixed.has_value() && mixed.error().code==Error::Invalid);
+
+    action.features.push_back({11,0,6,1});
+    const auto baseConflict=Catalog::compile({action},{},{}).value()->resolve(1,0,{});
+    CHECK(!baseConflict.has_value() && baseConflict.error().code==Error::Invalid);
+}
+TEST_CASE(basis_point_multiplication_checks_the_scaled_integer_result) {
+    const auto resolve = [](Value value, Value factor) -> Result<Value> {
+        ActionDefinition action{.id=1,.behaviorId=1,.defaults={{1,Unit::Amount,value}}};
+        EquipmentActionConfig equipment{.id=2,.action=1,
+            .parameters={{1,PatchOp::MultiplyBasisPoints,fixture::constant(factor)}}};
+        const auto result=Catalog::compile({action},{equipment},{}).value()->resolve(1,2,{});
+        if (!result) return std::unexpected(result.error());
+        return result->value(1,Unit::Amount);
+    };
+    constexpr auto maximum = std::numeric_limits<Value>::max();
+    constexpr auto minimum = std::numeric_limits<Value>::min();
+    CHECK(resolve(maximum, 10000).value() == maximum);
+    CHECK(resolve(minimum, 10000).value() == minimum);
+    CHECK(resolve(maximum, 5000).value() == maximum / 2);
+    CHECK(resolve(minimum, 5000).value() == minimum / 2);
+    CHECK(resolve(-3, 5000).value() == -1);
+    CHECK(resolve(1, maximum).value() == maximum / 10000);
+    const auto overflow = resolve(maximum, 10001);
+    CHECK(!overflow.has_value() && overflow.error().code == Error::Overflow);
 }
 TEST_SUITE_END

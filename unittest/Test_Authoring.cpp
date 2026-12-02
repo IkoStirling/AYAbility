@@ -4,6 +4,46 @@
 
 using namespace ayt::ability;
 TEST_SUITE(AbilityAuthoringTests)
+TEST_CASE(authoring_rejects_lossy_integer_and_enum_conversions) {
+    const auto load = [](std::string version, std::string id, std::string amount,
+                         std::string unit = "0") {
+        return loadAuthoring("{\"version\":" + version + ",\"actions\":[{\"id\":"
+            + id + ",\"behaviorId\":1,\"defaults\":[{\"id\":1,\"unit\":"
+            + unit + ",\"value\":" + amount + "}]}]}");
+    };
+    const auto upper = load("1", "18446744073709551615", "9223372036854775807");
+    CHECK(upper.has_value());
+    if (upper) {
+        CHECK(upper->actions.front().id == std::numeric_limits<Id>::max());
+        CHECK(upper->actions.front().defaults.front().value == std::numeric_limits<Value>::max());
+    }
+    CHECK(load("1", "1", "-9223372036854775808").has_value());
+    CHECK(!load("1.5", "1", "12").has_value());
+    CHECK(!load("4294967297", "1", "12").has_value());
+    CHECK(!load("1", "-1", "12").has_value());
+    CHECK(!load("1", "1", "12.75").has_value());
+    CHECK(!load("1", "1", "9223372036854775808").has_value());
+    CHECK(!load("1", "1", "-9223372036854775809").has_value());
+    CHECK(!load("1", "1", "12", "4294967296").has_value());
+    CHECK(!decodeRuntimeCheckpoint(R"({"version":1.5,"nextExecution":1,"actors":[],"equipment":[]})").has_value());
+    CHECK(!decodeRuntimeCheckpoint(R"({"version":1,"nextExecution":-1,"actors":[],"equipment":[]})").has_value());
+}
+TEST_CASE(delivery_profiles_reject_unknown_signed_collision_responses) {
+    Delivery2DProfile profile2D;
+    Delivery3DProfile profile3D;
+    CHECK(validateDelivery2DProfile(profile2D).has_value());
+    CHECK(validateDelivery3DProfile(profile3D).has_value());
+    profile2D.obstacle = static_cast<CollisionResponse2D>(-1);
+    profile3D.obstacle = static_cast<CollisionResponse3D>(-1);
+    CHECK(!validateDelivery2DProfile(profile2D).has_value());
+    CHECK(!validateDelivery3DProfile(profile3D).has_value());
+    profile2D.obstacle = CollisionResponse2D::PassThrough;
+    profile3D.obstacle = CollisionResponse3D::PassThrough;
+    profile2D.target = static_cast<CollisionResponse2D>(-1);
+    profile3D.target = static_cast<CollisionResponse3D>(-1);
+    CHECK(!validateDelivery2DProfile(profile2D).has_value());
+    CHECK(!validateDelivery3DProfile(profile3D).has_value());
+}
 TEST_CASE(versioned_document_roundtrips_and_validates_references) {
     AuthoringDocument authored;
     authored.actions={

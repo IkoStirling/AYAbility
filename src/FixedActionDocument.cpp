@@ -46,10 +46,9 @@ Result<FixedActionDocument> canonical(FixedActionDocument document) {
         if (markerCount > MaxMarkers || windowCount > MaxCancelWindows
             || hitWindowCount > MaxHitWindows)
             return invalid<FixedActionDocument>("fixed action marker/window budget exceeded");
-        std::sort(action.markers.begin(), action.markers.end(),
+        std::stable_sort(action.markers.begin(), action.markers.end(),
             [](const auto& left, const auto& right) {
-                return left.offset != right.offset ? left.offset < right.offset
-                    : left.id < right.id;
+                return left.offset < right.offset;
             });
         for (auto& window : action.cancelWindows)
             std::sort(window.nextActions.begin(), window.nextActions.end());

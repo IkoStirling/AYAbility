@@ -16,7 +16,8 @@ struct FixedActionDocument {
 };
 
 /// Parse and validate one bounded JSON document. No live timeline is changed
-/// on failure. Output actions and markers are in canonical ID/tick order.
+/// on failure. Output actions are sorted by ID and markers by tick, preserving
+/// authored order for markers that share a tick.
 [[nodiscard]] Result<FixedActionDocument> loadFixedActionDocument(
     std::string_view json);
 

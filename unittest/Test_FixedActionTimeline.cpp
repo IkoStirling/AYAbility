@@ -86,6 +86,34 @@ TEST_CASE(authored_document_roundtrips_and_compiles_to_stable_timeline) {
     CHECK_FALSE(loadFixedActionDocument(R"({"version":1,"actions":[{"id":-1}]})").has_value());
     CHECK_FALSE(loadFixedActionDocument(R"({"version":1,"actions":[{"id":1,"windupTicks":0,"activeTicks":0,"recoveryTicks":0,"inputBufferTicks":0,"markers":[]}]})").has_value());
 }
+TEST_CASE(authored_same_tick_marker_order_and_checkpoint_survive_roundtrip) {
+    FixedActionDocument document;
+    document.actions = {{.id=10, .activeTicks=3, .markers={{1,90},{0,50},{1,20}}}};
+    auto original = FixedActionTimeline::compile(document.actions);
+    const auto saved = saveFixedActionDocument(document);
+    CHECK(original.has_value() && saved.has_value());
+    if (!original || !saved) return;
+    const auto loaded = loadFixedActionDocument(*saved);
+    CHECK(loaded.has_value());
+    if (!loaded) return;
+    auto reopened = FixedActionTimeline::compile(loaded->actions);
+    CHECK(reopened.has_value());
+    if (!reopened) return;
+    CHECK(original->start(10, 1, 1).has_value());
+    CHECK(original->step(1).has_value());
+    const auto restored = reopened->restore(original->checkpoint());
+    CHECK(restored.has_value());
+    if (!restored) return;
+    const auto directFrame = original->step(2);
+    const auto reopenedFrame = reopened->step(2);
+    CHECK(directFrame.has_value() && reopenedFrame.has_value());
+    if (!directFrame || !reopenedFrame) return;
+    CHECK(directFrame->cues.size() == 2 && reopenedFrame->cues.size() == 2);
+    if (directFrame->cues.size() != 2 || reopenedFrame->cues.size() != 2) return;
+    CHECK(directFrame->cues[0].marker == 90 && directFrame->cues[1].marker == 20);
+    CHECK(reopenedFrame->cues[0].marker == 90 && reopenedFrame->cues[1].marker == 20);
+}
+
 TEST_CASE(authored_hit_windows_cover_exact_active_ticks_and_guard_restore) {
     FixedActionDefinition attack;
     attack.id=10;

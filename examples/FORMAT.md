@@ -38,8 +38,10 @@ Enums are stored as integers in version 1:
 | `operation` on a stage | Damage 0, Heal 1, IncreaseAttribute 2, DecreaseAttribute 3, SetAttribute 4, OwnedEffect 5 |
 | `intent` | Harmful 0, Beneficial 1 |
 | `intent` in `areaSkills2D` | Beneficial 0, Harmful 1, Neutral 2 |
-| `obstacle` / `target` in `delivery2D.profile` | Stop 0, PassThrough 1 |
+| `obstacle` / `target` in `delivery2D.profile` and `delivery3D.profile` | Stop 0, PassThrough 1 |
 
+Integer and enum fields require JSON integer tokens within their public type
+ranges. Amounts are signed 64-bit integers and IDs are unsigned 64-bit integers.
 The remaining scalar fields match the public types in `Ability.h` and
 `Derived.h`. Missing optional fields use their public defaults. The loader
 validates schema version, catalog references, parameter units, stage order,
