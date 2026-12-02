@@ -77,6 +77,7 @@ public:
     Result<void> grant(Identity actor, Id skill, std::uint32_t level);
     Result<void> setLevel(Identity actor, Id skill, std::uint32_t level);
     Result<void> beginReload(Identity actor, std::uint64_t tick);
+    /// A completed reload uses the equipment's capacity with persistent skill modifiers.
     Result<FireEvent> fire(FireRequest request,
         const std::function<Result<void>(const FireEvent&)>& preCommit={});
     /// Activate a non-equipment Area or Derived skill; the host installs its delivery after acceptance.

@@ -199,10 +199,14 @@ Result<FireEvent> Runtime::fire(FireRequest request,
     auto resolved=_catalog->resolve(config->action,state.configuration,levels,request.activeSkill);
     if(!resolved)return std::unexpected(resolved.error());
     if(auto validated=validateFire(*resolved);!validated)return std::unexpected(validated.error());
-    auto capacity=*resolved->value(fire::MagazineCapacity,Unit::Count);
     const bool reloadDone=state.reloading && request.tick>=state.reloadUntil;
-    const auto available=reloadDone?capacity:state.ammunition;
     if(state.reloading && !reloadDone)return fail<FireEvent>(Error::Busy,"reloading");
+    auto available=state.ammunition;
+    if(reloadDone) {
+        auto magazine=capacity(state.configuration,owner->second);
+        if(!magazine)return std::unexpected(magazine.error());
+        available=*magazine;
+    }
     if(request.tick<state.nextFireTick)return fail<FireEvent>(Error::Cooldown,"equipment interval active");
     if(available<1)return fail<FireEvent>(Error::Empty,"magazine empty");
     GrantedSkill* active=nullptr;

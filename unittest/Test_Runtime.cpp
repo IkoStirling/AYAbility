@@ -22,6 +22,26 @@ TEST_CASE(passive_capacity_change_preserves_checkpoint_and_reload_time) {
     CHECK(restored.beginReload(fixture::actor,100).has_value());
 }
 
+TEST_CASE(active_shot_completes_reload_using_persistent_capacity) {
+    const auto base = fixture::catalog();
+    auto active = *base->findSkill(202);
+    active.parameters.push_back(fixture::replace(fire::MagazineCapacity, 12));
+    auto catalog = Catalog::compile({*base->findAction(10)}, {*base->findEquipment(101)}, {active}).value();
+    Runtime runtime(catalog);
+    CHECK(runtime.addEquipment(fixture::actor, fixture::pistol, 101).has_value());
+    CHECK(runtime.equip(fixture::actor, fixture::pistol).has_value());
+    CHECK(runtime.grant(fixture::actor, 202, 1).has_value());
+    CHECK(runtime.fire({fixture::actor, 1}).has_value());
+    CHECK(runtime.beginReload(fixture::actor, 2).has_value());
+    const auto shot = runtime.fire({fixture::actor, 5, 202});
+    CHECK(shot.has_value());
+    if (!shot) return;
+    CHECK(shot->resolved.value(fire::MagazineCapacity, Unit::Count).value() == 12);
+    CHECK(shot->ammunitionRemaining == 5);
+    Runtime restored(catalog);
+    CHECK(restored.restoreCheckpoint(*runtime.checkpoint()).has_value());
+}
+
 TEST_CASE(quiescent_state_swap_publishes_candidate_and_rejects_reentrant_swap) {
     auto live=fixture::runtime(), candidate=fixture::runtime();
     CHECK_TRUE(candidate.addEquipment(fixture::actor,fixture::pistol,101).has_value());

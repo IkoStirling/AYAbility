@@ -164,6 +164,9 @@ grants must exist in the installed catalog; duplicate grants or multiple equippe
 slots are rejected. These components are authoring defaults, not live ammo or
 cooldown checkpoints.
 
+Reload completion fills the magazine using the current persistent equipment
+capacity. Active modifiers still apply to the shot that completes the reload.
+
 `Runtime::checkpoint` captures live equipment ammo, streak, reload progress and
 character skill cooldowns as owned data. `encodeRuntimeCheckpoint` and
 `decodeRuntimeCheckpoint` provide a versioned JSON payload; restore validates
